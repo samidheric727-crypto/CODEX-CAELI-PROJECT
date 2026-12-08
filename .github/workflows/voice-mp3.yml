@@ -1,0 +1,20 @@
+name: Export voice preview MP3
+on:
+  push:
+    branches: [codex-caeli-voice-test]
+    paths: ['.github/workflows/voice-mp3.yml', 'voice/Codex_Caeli_preview.wav']
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          command -v ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+          ffmpeg -v error -i voice/Codex_Caeli_preview.wav -codec:a libmp3lame -b:a 96k Codex_Caeli_preview.mp3
+          ffmpeg -v error -i Codex_Caeli_preview.mp3 -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Codex_Caeli_MP3
+          path: Codex_Caeli_preview.mp3
