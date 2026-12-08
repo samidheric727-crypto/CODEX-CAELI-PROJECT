@@ -1,0 +1,34 @@
+name: Codex Caeli voice preview
+on:
+  push:
+    branches: [codex-caeli-voice-test]
+    paths: ['voice/reference.mp3.b64', 'voice/generate_preview.py', '.github/workflows/codex-voice.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Decode voice reference
+        run: |
+          base64 -d voice/reference.mp3.b64 > "$RUNNER_TEMP/reference.mp3"
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -v error -i "$RUNNER_TEMP/reference.mp3" -ac 1 -ar 24000 "$RUNNER_TEMP/reference.wav"
+      - name: Install CPU speech model
+        run: |
+          pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install chatterbox-tts==0.1.2
+      - name: Generate preview
+        run: python voice/generate_preview.py "$RUNNER_TEMP/reference.wav" Codex_Caeli_preview.wav
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Codex-Caeli-voice-preview
+          path: Codex_Caeli_preview.wav
+          if-no-files-found: error
