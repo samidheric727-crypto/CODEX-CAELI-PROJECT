@@ -1,0 +1,38 @@
+name: Timed Codex Caeli narration
+on:
+  push:
+    branches: [codex-caeli-timed-qwen]
+    paths: ['.github/workflows/timed-qwen.yml', 'voice/timed_codex.py']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 50
+    env:
+      HF_HUB_DISABLE_XET: '1'
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Prepare reference and engine
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg sox libsndfile1
+          base64 -d voice/reference.mp3.b64 > /tmp/reference.mp3
+          ffmpeg -v error -i /tmp/reference.mp3 -ss 1 -t 10 -ac 1 -ar 24000 /tmp/ref.wav
+          pip install torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install qwen-tts faster-whisper
+      - name: Fit narration to picture
+        run: python voice/timed_codex.py
+      - name: Export narration
+        run: |
+          ffmpeg -v error -i /tmp/timeline.wav -af loudnorm=I=-16:TP=-1.5:LRA=10 -ar 48000 -c:a libmp3lame -b:a 160k -metadata title="Codex Caeli – AI dramatizacija" -metadata comment="Fictional AI-generated narration; altered text, not a podcast quotation." Codex_Caeli_Qwen3_timed.mp3
+          ffmpeg -v error -i Codex_Caeli_Qwen3_timed.mp3 -f null -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timed-qwen-narration
+          path: Codex_Caeli_Qwen3_timed.mp3
