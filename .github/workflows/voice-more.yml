@@ -1,0 +1,54 @@
+name: Additional voice comparison
+on:
+  push:
+    branches: [codex-caeli-voice-comparison]
+    paths: ['.github/workflows/voice-more.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [LuxTTS, ZipVoice]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      ENGINE: ${{ matrix.engine }}
+      TEXT: "I mean, it was a public secret for how many years, right? Now they kill him. Lais publishes her book or file, whatever, and suddenly no one talks about it anymore. I just saw a few Facebook posts and even Amazon deleting the book, like, a few days later. Allegedly."
+      OMP_NUM_THREADS: '4'
+      MKL_NUM_THREADS: '4'
+      HF_HUB_DISABLE_XET: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Prepare sample and install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg espeak-ng libsndfile1
+          base64 -d voice/reference.mp3.b64 > /tmp/ref.mp3
+          ffmpeg -v error -i /tmp/ref.mp3 -ss 1 -t 10 -ac 1 -ar 24000 /tmp/ref.wav
+          pip install torch==2.6.0 torchaudio==2.6.0 torchvision==0.21.0 --index-url https://download.pytorch.org/whl/cpu
+          case "$ENGINE" in
+            ZipVoice) git clone --depth 1 https://github.com/k2-fsa/ZipVoice /tmp/engine ;;
+            LuxTTS) git clone --depth 1 https://github.com/ysharma3501/LuxTTS /tmp/engine ;;
+          esac
+          cd /tmp/engine
+          pip install -r requirements.txt faster-whisper 'huggingface_hub<1' 'numpy<2' 'setuptools<81' 'torch==2.6.0' 'torchaudio==2.6.0'
+      - name: Generate narration
+        run: |
+          cd /tmp/engine
+          if [ "$ENGINE" = ZipVoice ]; then
+            python -c 'from faster_whisper import WhisperModel; segs,_=WhisperModel("base.en",device="cpu",compute_type="int8").transcribe("/tmp/ref.wav",language="en");open("/tmp/ref.txt","w").write(" ".join(s.text.strip() for s in segs))'
+            python -m zipvoice.bin.infer_zipvoice --model-name zipvoice --prompt-wav /tmp/ref.wav --prompt-text "$(cat /tmp/ref.txt)" --text "$TEXT" --res-wav-path /tmp/out.wav
+          else
+            python -c 'from zipvoice.luxvoice import LuxTTS; import os,soundfile as sf; m=LuxTTS("YatharthS/LuxTTS",device="cpu",threads=4); p=m.encode_prompt("/tmp/ref.wav",duration=10,rms=0.01); w=m.generate_speech(os.environ["TEXT"],p,num_steps=4);sf.write("/tmp/out.wav",w.numpy().squeeze(),48000)'
+          fi
+          cd "$GITHUB_WORKSPACE"
+          ffmpeg -v error -i /tmp/out.wav -af loudnorm=I=-16:TP=-1.5:LRA=10 -ar 44100 -ac 1 -c:a libmp3lame -b:a 128k "Codex_Caeli_${ENGINE}.mp3"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-${{ matrix.engine }}
+          path: Codex_Caeli_*.mp3
