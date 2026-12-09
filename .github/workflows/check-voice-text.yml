@@ -1,0 +1,41 @@
+name: Check voice comparison transcripts
+on:
+  push:
+    branches: [codex-caeli-voice-comparison]
+    paths: ['.github/workflows/check-voice-text.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install faster-whisper
+      - name: Check exported narration
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for id in 48324179712 48325020786 48329435205; do
+            mkdir -p "audios/$id"
+            if [ "$id" = 48329435205 ]; then
+              for attempt in $(seq 1 90); do
+                test "$(gh api "repos/$REPO/actions/runs/$id" --jq .status)" != completed || break
+                sleep 10
+              done
+            fi
+            count=$(gh api "repos/$REPO/actions/runs/$id/artifacts" --jq .total_count)
+            if [ "$count" -gt 0 ]; then gh run download "$id" -R "$REPO" -D "audios/$id"; fi
+          done
+          python - <<'PY'
+          from faster_whisper import WhisperModel
+          from pathlib import Path
+          m = WhisperModel("small.en",device="cpu",compute_type="int8")
+          for p in Path("audios").rglob("*.mp3"):
+              segments,_ = m.transcribe(str(p),language="en",beam_size=5)
+              print("CHECKED",p.name," ".join(x.text.strip() for x in segments))
+          PY
