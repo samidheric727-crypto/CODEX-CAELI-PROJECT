@@ -1,0 +1,59 @@
+name: Codex Caeli masked narrator V1
+
+on:
+  push:
+    branches:
+      - "render/masked-narrator-v1-20261222"
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare narration
+        shell: powershell
+        run: |
+          Set-Location masked_v1
+          $parts = 1..4 | ForEach-Object { [IO.File]::ReadAllText((Join-Path $PWD "audio-$_.b64")) }
+          $bytes = [Convert]::FromBase64String(($parts -join ''))
+          if ($bytes.Length -ne 1743084) { throw "Narration byte count incorrect" }
+          [IO.File]::WriteAllBytes((Join-Path $PWD "narration.wav"), $bytes)
+      - name: Render image sequence
+        shell: powershell
+        run: |
+          Set-Location masked_v1
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          & $compiler /nologo /r:System.Drawing.dll /out:Render.exe Render.cs
+          if ($LASTEXITCODE -ne 0) { throw "Compilation failed" }
+          .\Render.exe
+          if ($LASTEXITCODE -ne 0) { throw "Frame rendering failed" }
+          $count = @(Get-ChildItem frames -Filter '*.jpg').Count
+          if ($count -ne 1634) { throw "Unexpected frame count: $count" }
+      - name: Install video encoder if required
+        shell: powershell
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            $env:Path += ";C:\ProgramData\chocolatey\bin"
+          }
+          ffmpeg -version
+      - name: Encode and inspect MP4
+        shell: powershell
+        run: |
+          Set-Location masked_v1
+          ffmpeg -hide_banner -loglevel warning -y -framerate 30 -i "frames/%06d.jpg" -i narration.wav -t 54.47 -c:v libx264 -preset fast -crf 22 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart "Codex_Caeli_Masked_Narrator_V1.mp4"
+          if ($LASTEXITCODE -ne 0) { throw "Encoding failed" }
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height -of json "Codex_Caeli_Masked_Narrator_V1.mp4"
+          ffmpeg -hide_banner -loglevel error -i "Codex_Caeli_Masked_Narrator_V1.mp4" -f null -
+          if ($LASTEXITCODE -ne 0) { throw "Decode verification failed" }
+      - name: Save verified output
+        uses: actions/upload-artifact@v4
+        with:
+          name: Codex_Caeli_Masked_Narrator_V1
+          path: masked_v1/Codex_Caeli_Masked_Narrator_V1.mp4
+          if-no-files-found: error
+          retention-days: 3
